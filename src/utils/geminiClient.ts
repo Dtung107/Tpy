@@ -27,8 +27,8 @@ export interface GeminiProjectStatus {
 
 export async function fetchGeminiProjectStatus(): Promise<GeminiProjectStatus> {
   const baseUrl = getBackendBaseUrl();
-  const fallbackProjectId = (firebaseConfig as any)?.projectId || 'gen-lang-client-0593049002';
-  const fallbackProjectNumber = (firebaseConfig as any)?.messagingSenderId || '591209272290';
+  const fallbackProjectId = (firebaseConfig as any)?.projectId || 'gen-lang-client-0914508012';
+  const fallbackProjectNumber = (firebaseConfig as any)?.messagingSenderId || '646864634520';
 
   try {
     const controller = new AbortController();
