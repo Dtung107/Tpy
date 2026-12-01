@@ -6,7 +6,7 @@
  *    No user configuration needed when opening the web app.
  *
  * 2. Android APK Mode:
- *    Routes exclusively through the Render backend server (https://pydroid3-android.onrender.com/api/ai/*),
+ *    Routes exclusively through the Render backend server (https://tpydroid3-2.onrender.com/api/ai/*),
  *    with an intelligent local PEP 8 analysis safety net if offline.
  */
 
