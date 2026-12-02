@@ -1,4 +1,4 @@
-import React, { useRef, useState, useImperativeHandle, forwardRef, useEffect, useMemo } from 'react';
+import React, { useRef, useState, useImperativeHandle, forwardRef, useEffect, useLayoutEffect, useMemo } from 'react';
 import { ArrowUpToLine } from 'lucide-react';
 import { SyntaxColors } from '../types';
 import { highlightPythonCode } from '../utils/highlighter';
@@ -68,10 +68,36 @@ export const Editor = forwardRef<EditorRef, EditorProps>(({
   const isUserDraggingTouchRef = useRef<boolean>(false);
   const touchStartPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const focusTimersRef = useRef<number[]>([]);
+  const suppressAutoScrollUntilRef = useRef<number>(0);
+  const pendingStationaryInsertRef = useRef<{
+    pos: number;
+    scrollTop: number;
+    scrollLeft: number;
+    code: string;
+  } | null>(null);
 
   const clearPendingFocusTimers = () => {
     focusTimersRef.current.forEach((id) => window.clearTimeout(id));
     focusTimersRef.current = [];
+  };
+
+  const restoreStationaryScroll = (scrollTop: number, scrollLeft: number) => {
+    const textarea = textareaRef.current;
+    const vScroll = verticalScrollRef.current;
+    const hScroll = horizontalScrollRef.current;
+    if (textarea) {
+      if (textarea.scrollTop !== 0) textarea.scrollTop = 0;
+      if (textarea.scrollLeft !== 0) textarea.scrollLeft = 0;
+    }
+    if (vScroll && vScroll.scrollTop !== scrollTop) {
+      vScroll.scrollTop = scrollTop;
+    }
+    if (hScroll && hScroll.scrollLeft !== scrollLeft) {
+      hScroll.scrollLeft = scrollLeft;
+    }
+    if (typeof window !== 'undefined' && (window.scrollX !== 0 || window.scrollY !== 0)) {
+      window.scrollTo(0, 0);
+    }
   };
 
   /**
@@ -182,8 +208,14 @@ export const Editor = forwardRef<EditorRef, EditorProps>(({
       const shrunk = nextHeight > 0 && nextHeight < prevHeight - 16;
       prevHeight = nextHeight;
 
-      if (shrunk && textareaRef.current && document.activeElement === textareaRef.current) {
+      if (
+        shrunk &&
+        Date.now() >= suppressAutoScrollUntilRef.current &&
+        textareaRef.current &&
+        document.activeElement === textareaRef.current
+      ) {
         requestAnimationFrame(() => {
+          if (Date.now() < suppressAutoScrollUntilRef.current) return;
           scrollActiveLineIntoView();
           applyAutoScroll();
         });
@@ -204,10 +236,19 @@ export const Editor = forwardRef<EditorRef, EditorProps>(({
       const shrunk = curHeight > 0 && curHeight < prevVvHeight - 16;
       prevVvHeight = curHeight;
 
-      if (shrunk && textareaRef.current && document.activeElement === textareaRef.current && !isUserDraggingTouchRef.current) {
-        requestAnimationFrame(() => scrollActiveLineIntoView());
+      if (
+        shrunk &&
+        Date.now() >= suppressAutoScrollUntilRef.current &&
+        textareaRef.current &&
+        document.activeElement === textareaRef.current &&
+        !isUserDraggingTouchRef.current
+      ) {
+        requestAnimationFrame(() => {
+          if (Date.now() < suppressAutoScrollUntilRef.current) return;
+          scrollActiveLineIntoView();
+        });
         const t = window.setTimeout(() => {
-          if (!isUserDraggingTouchRef.current) {
+          if (!isUserDraggingTouchRef.current && Date.now() >= suppressAutoScrollUntilRef.current) {
             scrollActiveLineIntoView();
           }
         }, 120);
@@ -229,11 +270,43 @@ export const Editor = forwardRef<EditorRef, EditorProps>(({
     };
   }, [lineHeightPx]);
 
+  // Synchronously restore cursor & lock editor scroll before paint after BottomKeyBar insertion
+  useLayoutEffect(() => {
+    const pending = pendingStationaryInsertRef.current;
+    const textarea = textareaRef.current;
+    if (!pending || !textarea) return;
+    if (textarea.value !== pending.code) return;
+
+    pendingStationaryInsertRef.current = null;
+
+    if (document.activeElement !== textarea) {
+      try {
+        textarea.focus({ preventScroll: true });
+      } catch (_) {
+        textarea.focus();
+      }
+    }
+    textarea.setSelectionRange(pending.pos, pending.pos);
+    lastSelectionStartRef.current = pending.pos;
+    restoreStationaryScroll(pending.scrollTop, pending.scrollLeft);
+
+    requestAnimationFrame(() => {
+      restoreStationaryScroll(pending.scrollTop, pending.scrollLeft);
+    });
+    const lockTimer = window.setTimeout(() => {
+      restoreStationaryScroll(pending.scrollTop, pending.scrollLeft);
+    }, 50);
+    focusTimersRef.current.push(lockTimer);
+  }, [code]);
+
   // Expose methods to parent (e.g. for BottomKeyBar quick insert)
   useImperativeHandle(ref, () => ({
     insertTextAtCursor: (text: string) => {
       const textarea = textareaRef.current;
       if (!textarea) return;
+
+      const savedScrollTop = verticalScrollRef.current?.scrollTop ?? 0;
+      const savedScrollLeft = horizontalScrollRef.current?.scrollLeft ?? 0;
 
       const start = textarea.selectionStart;
       const end = textarea.selectionEnd;
@@ -253,23 +326,39 @@ export const Editor = forwardRef<EditorRef, EditorProps>(({
         }
       }
 
-      const isEnter = formattedText.includes('\n');
-      if (isEnter) {
-        isEnterKeyRef.current = true;
-      }
+      isEnterKeyRef.current = false;
+      suppressAutoScrollUntilRef.current = Date.now() + 450;
+      clearPendingFocusTimers();
 
       const updated = val.substring(0, start) + formattedText + val.substring(end);
-      onChange(updated);
+      const nextPos = start + formattedText.length;
 
-      setTimeout(() => {
-        textarea.focus({ preventScroll: true });
-        const nextPos = start + formattedText.length;
+      if (updated === val) {
+        pendingStationaryInsertRef.current = null;
+        if (document.activeElement !== textarea) {
+          try {
+            textarea.focus({ preventScroll: true });
+          } catch (_) {
+            textarea.focus();
+          }
+        }
         textarea.setSelectionRange(nextPos, nextPos);
         lastSelectionStartRef.current = nextPos;
-        const nextLine = updateActiveLine(updated, nextPos);
-        applyAutoScroll(isEnter);
-        scrollActiveLineIntoView(nextLine);
-      }, 0);
+        restoreStationaryScroll(savedScrollTop, savedScrollLeft);
+        return;
+      }
+
+      prevCodeRef.current = updated;
+      lastSelectionStartRef.current = nextPos;
+      pendingStationaryInsertRef.current = {
+        pos: nextPos,
+        scrollTop: savedScrollTop,
+        scrollLeft: savedScrollLeft,
+        code: updated,
+      };
+
+      updateActiveLine(updated, nextPos);
+      onChange(updated);
     },
     focus: () => {
       textareaRef.current?.focus();
@@ -557,9 +646,16 @@ export const Editor = forwardRef<EditorRef, EditorProps>(({
                     scrollActiveLineIntoView(lineNum);
                   });
                 }}
+                onScroll={(e) => {
+                  // Prevent browser/WebView from internally scrolling the transparent textarea out of sync with <pre>
+                  if (e.currentTarget.scrollTop !== 0) e.currentTarget.scrollTop = 0;
+                  if (e.currentTarget.scrollLeft !== 0) e.currentTarget.scrollLeft = 0;
+                }}
                 onFocus={() => {
                   clearPendingFocusTimers();
+                  if (Date.now() < suppressAutoScrollUntilRef.current) return;
                   requestAnimationFrame(() => {
+                    if (Date.now() < suppressAutoScrollUntilRef.current) return;
                     const { line } = syncSelectionState();
                     scrollActiveLineIntoView(line);
                     applyAutoScroll();
@@ -567,7 +663,11 @@ export const Editor = forwardRef<EditorRef, EditorProps>(({
                   // Bù trễ cho hiệu ứng trượt lên của bàn phím ảo trên Android APK
                   [180, 380].forEach((delay) => {
                     const t = window.setTimeout(() => {
-                      if (!isUserDraggingTouchRef.current && document.activeElement === textareaRef.current) {
+                      if (
+                        Date.now() >= suppressAutoScrollUntilRef.current &&
+                        !isUserDraggingTouchRef.current &&
+                        document.activeElement === textareaRef.current
+                      ) {
                         const { line } = syncSelectionState();
                         scrollActiveLineIntoView(line);
                       }
@@ -577,6 +677,7 @@ export const Editor = forwardRef<EditorRef, EditorProps>(({
                 }}
                 onKeyDown={handleKeyDown}
                 onKeyUp={() => {
+                  if (Date.now() < suppressAutoScrollUntilRef.current) return;
                   const { line } = syncSelectionState();
                   applyAutoScroll();
                   scrollActiveLineIntoView(line);
@@ -586,7 +687,11 @@ export const Editor = forwardRef<EditorRef, EditorProps>(({
                   scrollActiveLineIntoView(line);
                 }}
                 onSelect={() => {
-                  if (!isUserDraggingTouchRef.current && document.activeElement === textareaRef.current) {
+                  if (
+                    Date.now() >= suppressAutoScrollUntilRef.current &&
+                    !isUserDraggingTouchRef.current &&
+                    document.activeElement === textareaRef.current
+                  ) {
                     const { line, changed } = syncSelectionState();
                     if (changed) {
                       applyAutoScroll();

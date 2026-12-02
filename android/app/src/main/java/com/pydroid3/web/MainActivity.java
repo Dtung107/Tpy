@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Point;
@@ -17,6 +18,9 @@ import android.os.Environment;
 import android.os.ParcelFileDescriptor;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
 import android.view.View;
 import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
@@ -36,7 +40,13 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
@@ -335,6 +345,157 @@ public class MainActivity extends BridgeActivity {
                 return res.toString();
             }
         }
+
+        @JavascriptInterface
+        public boolean saveGoogleAuthSession(String sessionJson) {
+            return saveGoogleAuthSessionInternal(sessionJson);
+        }
+
+        @JavascriptInterface
+        public String loadGoogleAuthSession() {
+            return loadGoogleAuthSessionInternal();
+        }
+
+        @JavascriptInterface
+        public boolean clearGoogleAuthSession() {
+            pendingAuthFragment = null;
+            return clearGoogleAuthSessionInternal();
+        }
+    }
+
+    private static final String AUTH_PREFS_NAME = "pydroid3_auth_secure";
+    private static final String AUTH_PREFS_KEY = "google_session_enc_v1";
+    private static final String KEYSTORE_ALIAS = "pydroid3_google_session_key";
+
+    private SecretKey getOrCreateSessionSecretKey() throws Exception {
+        KeyStore keyStore = KeyStore.getInstance("AndroidKeyStore");
+        keyStore.load(null);
+        if (keyStore.containsAlias(KEYSTORE_ALIAS)) {
+            KeyStore.Entry entry = keyStore.getEntry(KEYSTORE_ALIAS, null);
+            if (entry instanceof KeyStore.SecretKeyEntry) {
+                return ((KeyStore.SecretKeyEntry) entry).getSecretKey();
+            }
+        }
+        KeyGenerator keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder(
+            KEYSTORE_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build();
+        keyGenerator.init(spec);
+        return keyGenerator.generateKey();
+    }
+
+    private synchronized boolean saveGoogleAuthSessionInternal(String sessionJson) {
+        try {
+            if (sessionJson == null || sessionJson.trim().isEmpty()) {
+                return clearGoogleAuthSessionInternal();
+            }
+            SecretKey key = getOrCreateSessionSecretKey();
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, key);
+            byte[] iv = cipher.getIV();
+            byte[] encrypted = cipher.doFinal(sessionJson.getBytes(StandardCharsets.UTF_8));
+            JSONObject wrapper = new JSONObject();
+            wrapper.put("iv", Base64.encodeToString(iv, Base64.NO_WRAP));
+            wrapper.put("data", Base64.encodeToString(encrypted, Base64.NO_WRAP));
+
+            SharedPreferences prefs = getSharedPreferences(AUTH_PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit().putString(AUTH_PREFS_KEY, wrapper.toString()).apply();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private synchronized String loadGoogleAuthSessionInternal() {
+        try {
+            SharedPreferences prefs = getSharedPreferences(AUTH_PREFS_NAME, Context.MODE_PRIVATE);
+            String raw = prefs.getString(AUTH_PREFS_KEY, null);
+            if (raw == null || raw.trim().isEmpty()) {
+                return "";
+            }
+            JSONObject wrapper = new JSONObject(raw);
+            byte[] iv = Base64.decode(wrapper.getString("iv"), Base64.NO_WRAP);
+            byte[] encrypted = Base64.decode(wrapper.getString("data"), Base64.NO_WRAP);
+            SecretKey key = getOrCreateSessionSecretKey();
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, iv));
+            byte[] decrypted = cipher.doFinal(encrypted);
+            return new String(decrypted, StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private synchronized boolean clearGoogleAuthSessionInternal() {
+        try {
+            SharedPreferences prefs = getSharedPreferences(AUTH_PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit().remove(AUTH_PREFS_KEY).apply();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void persistAuthSessionFromFragment(String fragment) {
+        try {
+            if (fragment == null || fragment.trim().isEmpty()) return;
+            String clean = fragment.startsWith("#") ? fragment.substring(1) : fragment;
+            String accessToken = "";
+            String uid = "apk_google_user";
+            String name = "";
+            String email = "";
+            String photo = "";
+            long now = System.currentTimeMillis();
+            long expiresAt = now + (55L * 60L * 1000L);
+
+            for (String pair : clean.split("&")) {
+                int eq = pair.indexOf('=');
+                if (eq <= 0) continue;
+                String k = URLDecoder.decode(pair.substring(0, eq), "UTF-8");
+                String v = URLDecoder.decode(pair.substring(eq + 1), "UTF-8");
+                switch (k) {
+                    case "access_token":
+                        accessToken = v;
+                        break;
+                    case "uid":
+                        if (!v.isEmpty()) uid = v;
+                        break;
+                    case "name":
+                        name = v;
+                        break;
+                    case "email":
+                        email = v;
+                        break;
+                    case "photo":
+                        photo = v;
+                        break;
+                    case "expires_at":
+                        try {
+                            long parsed = Long.parseLong(v);
+                            if (parsed > now) expiresAt = parsed;
+                        } catch (Exception ignored) {}
+                        break;
+                }
+            }
+
+            if (accessToken.isEmpty()) return;
+            String displayName = !name.isEmpty() ? name : (!email.isEmpty() ? email : "Tài khoản Google");
+
+            JSONObject session = new JSONObject();
+            session.put("accessToken", accessToken);
+            session.put("uid", uid);
+            session.put("displayName", displayName);
+            session.put("email", email);
+            session.put("photoURL", photo);
+            session.put("savedAt", now);
+            session.put("expiresAt", expiresAt);
+            saveGoogleAuthSessionInternal(session.toString());
+        } catch (Exception ignored) {}
     }
 
     private String getDisplayNameFromUri(Uri uri) {
@@ -483,9 +644,14 @@ public class MainActivity extends BridgeActivity {
         try {
             if (getBridge() != null && getBridge().getWebView() != null) {
                 final String fragmentToSend = pendingAuthFragment;
-                pendingAuthFragment = null;
-                final String js = "if (window.__handleApkGoogleAuthCallback) { window.__handleApkGoogleAuthCallback(" + JSONObject.quote(fragmentToSend) + "); }";
-                getBridge().getWebView().post(() -> getBridge().getWebView().evaluateJavascript(js, null));
+                final String js = "(function(){ if (window.__handleApkGoogleAuthCallback) { return window.__handleApkGoogleAuthCallback(" + JSONObject.quote(fragmentToSend) + ") || 'ok'; } return 'pending'; })();";
+                getBridge().getWebView().post(() ->
+                    getBridge().getWebView().evaluateJavascript(js, value -> {
+                        if (value != null && !value.contains("pending")) {
+                            pendingAuthFragment = null;
+                        }
+                    })
+                );
             }
         } catch (Exception ignored) {}
     }
@@ -499,11 +665,13 @@ public class MainActivity extends BridgeActivity {
                 fragment = data.getEncodedQuery();
             }
             if (fragment != null && !fragment.isEmpty()) {
+                persistAuthSessionFromFragment(fragment);
                 pendingAuthFragment = fragment;
                 dispatchPendingAuthFragment();
                 View decorView = getWindow().getDecorView();
                 decorView.postDelayed(this::dispatchPendingAuthFragment, 600);
                 decorView.postDelayed(this::dispatchPendingAuthFragment, 1500);
+                decorView.postDelayed(this::dispatchPendingAuthFragment, 3000);
             }
         }
     }

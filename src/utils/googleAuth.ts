@@ -55,21 +55,12 @@ export function setRenderBackendUrl(url: string): string {
 
 export function isRunningInsideNativeApk(): boolean {
   if (typeof window === 'undefined') return false;
-  const cap = (window as any).Capacitor;
-  const hasCapacitorNative =
-    cap !== undefined &&
-    ((typeof cap?.isNativePlatform === 'function' && cap.isNativePlatform()) ||
-      Boolean(cap?.Plugins));
-  const isCapacitorHttpsLocalhost =
-    window.location.protocol === 'https:' &&
-    window.location.hostname === 'localhost' &&
-    typeof navigator !== 'undefined' &&
-    /Android/i.test(navigator.userAgent || '');
   return (
     window.location.protocol === 'capacitor:' ||
     (window as any).AndroidFileBridge !== undefined ||
-    hasCapacitorNative ||
-    isCapacitorHttpsLocalhost
+    ((window as any).Capacitor !== undefined &&
+      typeof (window as any).Capacitor?.isNativePlatform === 'function' &&
+      (window as any).Capacitor.isNativePlatform())
   );
 }
 
@@ -191,62 +182,27 @@ if (typeof window !== 'undefined') {
   };
 }
 
-export function getApkAuthBridgeUrl(): string {
-  const backendUrl = getRenderBackendUrl();
-  return `${backendUrl}/?apk_auth=1`;
-}
-
 export function launchApkSystemBrowserAuth(): boolean {
   if (typeof window === 'undefined') return false;
-  const targetUrl = getApkAuthBridgeUrl();
-
-  // 1. Prefer native AndroidFileBridge.openExternalBrowser
   const bridge = (window as any).AndroidFileBridge;
   if (bridge && typeof bridge.openExternalBrowser === 'function') {
-    try {
-      if (bridge.openExternalBrowser(targetUrl)) {
-        return true;
-      }
-    } catch (_) {}
+    const backendUrl = getRenderBackendUrl();
+    const targetUrl = `${backendUrl}/?apk_auth=1`;
+    return Boolean(bridge.openExternalBrowser(targetUrl));
   }
-
-  // 2. Fallback for Capacitor BridgeWebViewClient:
-  // Navigating to an external origin outside https://localhost is intercepted by
-  // Bridge.launchIntent() -> Intent(ACTION_VIEW) opening Chrome while keeping WebView intact.
-  if (isRunningInsideNativeApk()) {
-    try {
-      const a = document.createElement('a');
-      a.href = targetUrl;
-      a.rel = 'noopener noreferrer';
-      a.style.display = 'none';
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => {
-        try {
-          document.body.removeChild(a);
-        } catch (_) {}
-      }, 500);
-      return true;
-    } catch (_) {}
-  }
-
   return false;
 }
 
 export const googleSignIn = async (options?: {
   forcePopup?: boolean;
 }): Promise<{ profile: GoogleAccountProfile; accessToken: string } | null> => {
-  // In native Android APK, Google blocks embedded WebViews (disallowed_useragent) and
-  // https://localhost is not an authorized domain. Always open system Chrome on Render web app
-  // which returns via deep-link fragment (com.pydroid3.web://auth-callback#...).
+  // In native Android APK, Google blocks embedded WebViews (disallowed_useragent).
+  // Open system Chrome on the user's Render web app (client-side Firebase Auth) which returns via deep-link fragment.
   if (isRunningInsideNativeApk() && !options?.forcePopup) {
     const launched = launchApkSystemBrowserAuth();
     if (launched) {
       return null;
     }
-    throw new Error(
-      'Không thể tự động mở trình duyệt Chrome để đăng nhập Google. Vui lòng bấm liên kết mở trình duyệt bên dưới hoặc cập nhật bản APK mới nhất.'
-    );
   }
 
   if (isSigningIn) {

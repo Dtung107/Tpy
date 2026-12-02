@@ -522,6 +522,8 @@ export const BottomKeyBar: React.FC<BottomKeyBarProps> = ({
             return (
               <button
                 key={k.id}
+                type="button"
+                tabIndex={-1}
                 data-key-id={k.id}
                 draggable={true}
                 onDragStart={(e) => handleDragStart(e, k.id)}

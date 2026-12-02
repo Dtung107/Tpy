@@ -180,7 +180,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setGoogleAuthErr(null);
     setGoogleAuthInfo(null);
     try {
-      const res = await googleSignIn();
+      const res = await googleSignIn({ loginHint: googleProfile?.email });
       if (!res && isRunningInsideNativeApk()) {
         setGoogleAuthInfo(
           'Đã mở trình duyệt Chrome để đăng nhập Google an toàn. Sau khi xác nhận, bạn sẽ tự động quay lại APK!'
@@ -852,14 +852,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className={`text-[10px] font-mono px-2 py-0.5 rounded-full border font-semibold ${
                   !needsGoogleAuth && googleProfile
                     ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
-                    : 'bg-gray-800 text-gray-400 border-gray-700'
+                    : googleProfile
+                      ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                      : 'bg-gray-800 text-gray-400 border-gray-700'
                 }`}
               >
-                {!needsGoogleAuth && googleProfile ? 'Đã kết nối' : 'Chưa đăng nhập'}
+                {!needsGoogleAuth && googleProfile
+                  ? 'Đã kết nối'
+                  : googleProfile
+                    ? 'Đã nhớ tài khoản'
+                    : 'Chưa đăng nhập'}
               </span>
             </div>
 
-            {!needsGoogleAuth && googleProfile ? (
+            {googleProfile ? (
               <div className="p-2 rounded-lg bg-[#191a2a] border border-[#2d2e47] flex items-center justify-between gap-2">
                 <div className="flex items-center space-x-2 min-w-0">
                   {googleProfile.photoURL ? (
@@ -867,29 +873,50 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       src={googleProfile.photoURL}
                       alt={googleProfile.displayName}
                       referrerPolicy="no-referrer"
-                      className="w-7 h-7 rounded-full border border-emerald-400/50 shrink-0"
+                      className={`w-7 h-7 rounded-full border shrink-0 ${
+                        !needsGoogleAuth ? 'border-emerald-400/50' : 'border-amber-400/50'
+                      }`}
                     />
                   ) : (
-                    <div className="w-7 h-7 rounded-full bg-emerald-500/20 text-emerald-300 font-bold flex items-center justify-center text-xs shrink-0">
+                    <div
+                      className={`w-7 h-7 rounded-full font-bold flex items-center justify-center text-xs shrink-0 ${
+                        !needsGoogleAuth
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'bg-amber-500/20 text-amber-300'
+                      }`}
+                    >
                       {(googleProfile.displayName || 'G').slice(0, 1).toUpperCase()}
                     </div>
                   )}
                   <div className="min-w-0">
                     <div className="font-bold text-xs text-gray-100 truncate">{googleProfile.displayName}</div>
-                    <div className="text-[10px] text-gray-400 truncate">{googleProfile.email}</div>
+                    <div className="text-[10px] text-gray-400 truncate">
+                      {googleProfile.email || (!needsGoogleAuth ? 'Đã kết nối Google' : 'Phiên Drive/Tasks cần làm mới')}
+                    </div>
                   </div>
                 </div>
                 <div className="flex items-center space-x-1.5 shrink-0">
-                  {onOpenGoogleWorkspace && (
+                  {!needsGoogleAuth ? (
+                    onOpenGoogleWorkspace && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenGoogleWorkspace();
+                        }}
+                        className="px-2 py-1 bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 rounded-lg text-[11px] font-bold cursor-pointer"
+                      >
+                        Mở Drive & Tasks
+                      </button>
+                    )
+                  ) : (
                     <button
                       type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenGoogleWorkspace();
-                      }}
-                      className="px-2 py-1 bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 rounded-lg text-[11px] font-bold cursor-pointer"
+                      onClick={handleGoogleLoginClick}
+                      disabled={isGoogleLoggingIn}
+                      className="px-2 py-1 bg-amber-500/20 hover:bg-amber-500/30 disabled:opacity-50 text-amber-200 border border-amber-500/40 rounded-lg text-[11px] font-bold cursor-pointer"
                     >
-                      Mở Drive & Tasks
+                      {isGoogleLoggingIn ? 'Đang mở...' : 'Làm mới phiên'}
                     </button>
                   )}
                   <button
@@ -923,7 +950,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <span>{googleAuthInfo}</span>
                 </div>
                 <a
-                  href={getApkAuthBridgeUrl()}
+                  href={getApkAuthBridgeUrl(googleProfile?.email)}
                   className="inline-flex items-center space-x-1 text-amber-300 hover:underline font-semibold"
                 >
                   <span>Nếu Chrome chưa mở, bấm vào đây để đăng nhập</span>
@@ -937,7 +964,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div>{googleAuthErr}</div>
                 {isRunningInsideNativeApk() ? (
                   <a
-                    href={getApkAuthBridgeUrl()}
+                    href={getApkAuthBridgeUrl(googleProfile?.email)}
                     className="inline-flex items-center space-x-1 text-sky-300 hover:underline font-semibold"
                   >
                     <span>Mở trang đăng nhập Google bằng Chrome</span>

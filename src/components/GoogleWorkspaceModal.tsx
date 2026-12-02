@@ -36,6 +36,7 @@ import {
   isRunningInsideNativeApk,
   formatGoogleAuthErrorMessage,
   getApkAuthBridgeUrl,
+  clearAccessTokenInMemory,
 } from '../utils/googleAuth';
 import {
   fetchGeminiProjectStatus,
@@ -168,6 +169,9 @@ export const GoogleWorkspaceModal: React.FC<GoogleWorkspaceModalProps> = ({
 
   const handleWorkspaceError = (err: any) => {
     if (err instanceof WorkspaceAuthError) {
+      if (err.status === 401) {
+        clearAccessTokenInMemory();
+      }
       setAuthError(err.message);
     } else {
       showBanner(false, err?.message || 'Đã xảy ra lỗi khi kết nối dịch vụ Google.');
@@ -671,6 +675,49 @@ export const GoogleWorkspaceModal: React.FC<GoogleWorkspaceModalProps> = ({
                 <LogOut className="w-3.5 h-3.5" />
                 <span>Đăng xuất</span>
               </button>
+            </div>
+          ) : profile ? (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex items-center space-x-2.5 min-w-0">
+                {profile.photoURL ? (
+                  <img
+                    src={profile.photoURL}
+                    alt={profile.displayName}
+                    referrerPolicy="no-referrer"
+                    className="w-8 h-8 rounded-full border border-amber-400/50 shrink-0"
+                  />
+                ) : (
+                  <div className="w-8 h-8 rounded-full bg-amber-500/20 border border-amber-400/50 flex items-center justify-center text-amber-300 font-bold text-xs shrink-0">
+                    {(profile.displayName || 'G').slice(0, 1).toUpperCase()}
+                  </div>
+                )}
+                <div className="min-w-0 text-xs text-gray-300">
+                  <div className="flex items-center space-x-1.5">
+                    <span className="font-bold text-gray-100 truncate">{profile.displayName}</span>
+                    <span className="px-1.5 py-0.5 text-[9px] rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 font-semibold shrink-0">
+                      Cần làm mới phiên
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-gray-400 truncate">
+                    {profile.email || 'Phiên truy cập Drive/Tasks đã hết hạn (sau 1 giờ).'}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center space-x-1.5 shrink-0">
+                <GoogleSignInButton
+                  onClick={handleLogin}
+                  disabled={isLoggingIn}
+                  label={isLoggingIn ? 'Đang làm mới...' : 'Sign in with Google'}
+                />
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="p-1.5 bg-[#252438] hover:bg-rose-950/70 text-gray-300 hover:text-rose-300 border border-[#35344f] hover:border-rose-500/40 rounded-lg transition cursor-pointer shrink-0"
+                  title="Đăng xuất tài khoản đã nhớ"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
           ) : (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">

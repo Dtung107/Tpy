@@ -163,6 +163,10 @@ export default function App() {
   const isApkAuthBridgeMode =
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).get('apk_auth') === '1';
+  const apkAuthLoginHint =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('login_hint') || undefined
+      : undefined;
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -1121,7 +1125,7 @@ export default function App() {
       setIsApkBridgeSigningIn(true);
       setApkBridgeError(null);
       try {
-        const res = await googleSignIn({ forcePopup: true });
+        const res = await googleSignIn({ forcePopup: true, loginHint: apkAuthLoginHint });
         if (res?.accessToken) {
           const fragment = new URLSearchParams({
             access_token: res.accessToken,
@@ -1129,6 +1133,7 @@ export default function App() {
             name: res.profile.displayName,
             email: res.profile.email,
             photo: res.profile.photoURL,
+            expires_at: String(Date.now() + 55 * 60 * 1000),
           }).toString();
           const deepLink = `com.pydroid3.web://auth-callback#${fragment}`;
           setApkBridgeReturnUrl(deepLink);
