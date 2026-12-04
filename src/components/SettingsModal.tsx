@@ -33,6 +33,7 @@ import {
   LogOut,
   HardDrive,
   Check,
+  FileArchive,
 } from 'lucide-react';
 import { AppTheme, ExecutionEngine, SyntaxColors, UiTheme } from '../types';
 import { DEFAULT_CUSTOM_COLORS, UI_THEMES } from '../constants/themes';
@@ -51,6 +52,7 @@ import {
   getApkAuthBridgeUrl,
 } from '../utils/googleAuth';
 import { GoogleSignInButton } from './GoogleSignInButton';
+import { GitHubZipPushModal } from './GitHubZipPushModal';
 
 interface InstalledPackage {
   name: string;
@@ -281,8 +283,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     repoUrl?: string;
     actionsUrl?: string;
   } | null>(null);
+  const [showZipPushModal, setShowZipPushModal] = useState<boolean>(false);
 
   const handlePushToGitHub = async () => {
+    if (isRunningInsideNativeApk()) {
+      setShowZipPushModal(true);
+      return;
+    }
+
     let cleanToken = ghToken.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
     cleanToken = cleanToken.replace(/^['"]+|['"]+$/g, '').trim();
     cleanToken = cleanToken.replace(/^(authorization:\s*)?(bearer|token)\s+/i, '').trim();
@@ -1170,7 +1178,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <button
                   type="button"
                   onClick={handlePushToGitHub}
-                  disabled={isPushingToGh || !ghToken.trim()}
+                  disabled={!isRunningInsideNativeApk() && (isPushingToGh || !ghToken.trim())}
                   className="flex-1 py-1.5 px-3 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 active:scale-95 text-white font-bold rounded-lg text-xs flex items-center justify-center space-x-1.5 transition cursor-pointer shadow-md disabled:opacity-40"
                 >
                   {isPushingToGh ? (
@@ -1181,10 +1189,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   ) : (
                     <>
                       <Rocket className="w-3.5 h-3.5" />
-                      <span>🚀 Đẩy Lên GitHub & Tạo APK</span>
+                      <span>
+                        {isRunningInsideNativeApk()
+                          ? '📦 Chọn .ZIP & Đẩy Lên GitHub'
+                          : '🚀 Đẩy Lên GitHub & Tạo APK'}
+                      </span>
                     </>
                   )}
                 </button>
+              </div>
+
+              {/* Cửa sổ nhập tệp .ZIP từ bộ nhớ điện thoại (Hoạt động độc lập trên APK & Web) */}
+              <div className="pt-1 border-t border-indigo-500/20">
+                <button
+                  type="button"
+                  onClick={() => setShowZipPushModal(true)}
+                  className="w-full py-2 px-3 bg-gradient-to-r from-cyan-600/25 via-indigo-600/25 to-purple-600/25 hover:from-cyan-500/35 hover:via-indigo-500/35 hover:to-purple-500/35 text-cyan-200 border border-cyan-400/40 rounded-lg text-xs font-bold flex items-center justify-center space-x-2 transition cursor-pointer shadow-sm"
+                >
+                  <FileArchive className="w-4 h-4 text-cyan-300 shrink-0" />
+                  <span>📦 Nhập tệp .ZIP từ bộ nhớ điện thoại → Đẩy GitHub</span>
+                </button>
+                <p className="text-[10px] text-gray-400 mt-1 leading-snug">
+                  Mở cửa sổ chọn file <code className="text-cyan-300">.zip</code> đã lưu trên điện thoại để đẩy trực tiếp lên GitHub và tự động build file <code className="text-amber-300">.APK</code>.
+                </p>
               </div>
 
               {/* Kết quả đẩy GitHub */}
@@ -1690,6 +1717,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
       </div>
+
+      <GitHubZipPushModal
+        isOpen={showZipPushModal}
+        onClose={() => setShowZipPushModal(false)}
+        initialToken={ghToken}
+        initialRepoName={ghRepoName}
+        onTokenSynced={(val) => setGhToken(val)}
+        onRepoNameSynced={(val) => setGhRepoName(val)}
+      />
     </div>
   );
 };
